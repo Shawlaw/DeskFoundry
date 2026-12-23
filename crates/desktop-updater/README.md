@@ -8,4 +8,4 @@
 
 `check_signed` 会返回经验证的清单与签名字节，配合 `UpdateCandidate::from_persisted_bytes` 可在应用重启后离线重建下载候选（重验签名，无需联网）；下载超时按声明的包大小动态放宽，慢速但仍在推进的传输不会被固定预算中断。
 
-第一版只支持 Windows x64 portable ZIP；安装器、macOS 与 Linux 由后续 apply backend 处理。
+此 Rust crate 支持 Windows x64 portable ZIP。对于原生 macOS 13+ Swift 应用，可使用独立的 [Swift 更新助手](../../macOS/README.md) 执行应用包替换、启动确认和失败回退。两种接入方式均可使用 [更新清单发布端](../desktop-update-publisher/README.md)。

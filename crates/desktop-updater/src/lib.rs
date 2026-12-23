@@ -1377,7 +1377,10 @@ mod tests {
     fn layout_rejects_unsafe_and_duplicate_paths() {
         assert!(validate_layout(&PortableLayout::flat(["app.exe", "app.exe"])).is_err());
         assert!(validate_layout(&PortableLayout::flat(["../app.exe"])).is_err());
+        #[cfg(windows)]
         assert!(validate_layout(&PortableLayout::flat(["C:\\app.exe"])).is_err());
+        #[cfg(not(windows))]
+        assert!(validate_layout(&PortableLayout::flat(["/app.exe"])).is_err());
         assert!(validate_layout(&PortableLayout::flat(["app.exe", "bin/helper.exe"])).is_ok());
     }
 

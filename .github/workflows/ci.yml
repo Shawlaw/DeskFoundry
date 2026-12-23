@@ -39,3 +39,16 @@ jobs:
       # contract tests.
       - name: Test desktop-notify non-Windows stubs
         run: cargo test -p desktop-notify
+
+  macos-publisher:
+    name: macOS update checks
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test macOS update publisher
+        run: cargo test --locked -p desktop-update-publisher
+      - name: Test updater shared logic
+        run: cargo test --locked -p desktop-updater --lib
+      - name: Build and test Swift update helper
+        run: bash macOS/test-updater.sh

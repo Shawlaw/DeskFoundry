@@ -1,6 +1,6 @@
 # DeskFoundry
 
-DeskFoundry is a Windows-first Rust desktop application monorepo.
+DeskFoundry is a Windows-first Rust desktop application monorepo with an update helper and publishing support for native macOS Swift apps.
 
 It exists to collect the reusable infrastructure extracted from real desktop tools such as **LogcatX** and **clipImg**:
 
@@ -22,6 +22,11 @@ It exists to collect the reusable infrastructure extracted from real desktop too
 - [`desktop-notify`](./crates/desktop-notify/README.en.md) — portable Windows toasts: AUMID registration, brand icon, send and removal
 - [`desktop-updater`](./crates/desktop-updater/README.en.md) — signed portable-ZIP checks, downloads, replacement, and startup-ack rollback
 - [`desktop-update-publisher`](./crates/desktop-update-publisher/README.en.md) — release-side CLI for creating and signing GitHub Raw update manifests
+
+### macOS updates
+
+- [Swift update helper](./macOS/README.md) — atomic app-bundle replacement, startup acknowledgment and rollback for macOS 13+, using native Swift 5 without third-party dependencies.
+- [Update manifest publisher](./crates/desktop-update-publisher/README.en.md) — signs and verifies update manifests for Windows portable ZIPs and macOS app ZIPs.
 
 ### Template
 

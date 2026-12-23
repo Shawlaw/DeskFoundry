@@ -3,7 +3,13 @@ use ed25519_dalek::{Signer, SigningKey};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{env, fs, path::PathBuf, process};
+use std::{
+    collections::HashSet,
+    env, fs,
+    path::{Path, PathBuf},
+    process,
+};
+use zip::ZipArchive;
 
 use desktop_updater::{validate_release_archive, PortableLayout};
 
@@ -81,6 +87,9 @@ fn run() -> Result<(), String> {
     let layout = load_layout(&layout_path, &app_id, &channel)?;
     validate_release_archive(&asset_path, &layout)
         .map_err(|error| format!("Release ZIP does not match update layout: {error}"))?;
+    if target == "macos-universal" {
+        validate_macos_archive(&asset_path, &layout)?;
+    }
     let asset_bytes = fs::read(&asset_path)
         .map_err(|error| format!("Unable to read asset {}: {error}", asset_path.display()))?;
     if asset_bytes.is_empty() {
@@ -140,6 +149,91 @@ fn load_layout(
         preserve_files: descriptor.preserve_files,
         max_extract_bytes: desktop_updater::DEFAULT_MAX_EXTRACT_BYTES,
     })
+}
+
+/// Check the macOS bundle structure in addition to the exact portable-file allow-list.
+fn validate_macos_archive(path: &Path, layout: &PortableLayout) -> Result<(), String> {
+    let root = layout
+        .archive_root
+        .as_deref()
+        .ok_or("macOS ZIP must declare a single .app root")?;
+    if !safe_bundle_path(root) || root.contains('/') || !root.ends_with(".app") || root == ".app" {
+        return Err("macOS ZIP must declare a single .app root".into());
+    }
+    if !layout.preserve_files.is_empty() {
+        return Err("macOS updates replace the complete app bundle".into());
+    }
+    if !layout
+        .replace_files
+        .iter()
+        .any(|file| file == "Contents/Info.plist")
+        || !layout
+            .replace_files
+            .iter()
+            .any(|file| file.starts_with("Contents/MacOS/"))
+    {
+        return Err("macOS app bundle must declare Info.plist and an executable".into());
+    }
+    let mut files = HashSet::new();
+    let mut directories = HashSet::from([root.to_string()]);
+    for file in &layout.replace_files {
+        if !safe_bundle_path(file) || !file.starts_with("Contents/") {
+            return Err(format!("Invalid macOS bundle file: {file}"));
+        }
+        let full_path = format!("{root}/{file}");
+        if !files.insert(full_path.to_ascii_lowercase()) {
+            return Err(format!("Duplicate macOS bundle file: {file}"));
+        }
+        let mut parent = full_path.as_str();
+        while let Some((prefix, _)) = parent.rsplit_once('/') {
+            directories.insert(prefix.to_string());
+            parent = prefix;
+        }
+    }
+    let mut normalized_dirs = HashSet::new();
+    for directory in &directories {
+        let normalized = directory.to_ascii_lowercase();
+        if files.contains(&normalized) || !normalized_dirs.insert(normalized) {
+            return Err(format!("Conflicting macOS bundle path: {directory}"));
+        }
+    }
+    let file =
+        fs::File::open(path).map_err(|error| format!("Unable to open macOS ZIP: {error}"))?;
+    let mut archive =
+        ZipArchive::new(file).map_err(|error| format!("Invalid macOS ZIP: {error}"))?;
+    let mut seen = HashSet::new();
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index(index)
+            .map_err(|error| format!("Invalid macOS ZIP entry: {error}"))?;
+        let name =
+            std::str::from_utf8(entry.name_raw()).map_err(|_| "Invalid macOS ZIP entry name")?;
+        let relative = name.strip_suffix('/').unwrap_or(name);
+        if !safe_bundle_path(relative) || !seen.insert(relative.to_ascii_lowercase()) {
+            return Err(format!("Unsafe or duplicate macOS ZIP path: {name}"));
+        }
+        let kind = entry.unix_mode().unwrap_or(0) & 0o170000;
+        if entry.is_dir() {
+            if (kind != 0 && kind != 0o040000) || !directories.contains(relative) {
+                return Err(format!("Invalid macOS ZIP directory: {name}"));
+            }
+        } else if (kind != 0 && kind != 0o100000) || !files.contains(&relative.to_ascii_lowercase())
+        {
+            return Err(format!("Invalid macOS ZIP file: {name}"));
+        }
+    }
+    Ok(())
+}
+
+fn safe_bundle_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.is_ascii()
+        && !path
+            .chars()
+            .any(|character| character.is_ascii_control() || matches!(character, '\\' | ':'))
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 fn parse_options(args: Vec<String>) -> Result<std::collections::BTreeMap<String, String>, String> {
@@ -238,12 +332,89 @@ fn hex_lower(bytes: &[u8]) -> String {
 }
 
 fn usage() -> String {
-    "usage: desktop-update-publisher keygen | create --app-id ID --channel stable --version VERSION --published-at RFC3339 --target windows-x64 --asset-path ZIP --layout-path desktop-update.toml --asset-url HTTPS_URL --output updates/stable.json --signature-output updates/stable.json.sig --private-key-env ENV_NAME [--expected-public-key BASE64] [--notes-url HTTPS_URL]".to_string()
+    "usage: desktop-update-publisher keygen | create --app-id ID --channel stable --version VERSION --published-at RFC3339 --target windows-x64|macos-universal --asset-path ZIP --layout-path desktop-update.toml --asset-url HTTPS_URL --output updates/stable.json --signature-output updates/stable.json.sig --private-key-env ENV_NAME [--expected-public-key BASE64] [--notes-url HTTPS_URL]".to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn macos_layout() -> PortableLayout {
+        PortableLayout {
+            archive_root: Some("Example.app".into()),
+            replace_files: vec![
+                "Contents/Info.plist".into(),
+                "Contents/MacOS/Example".into(),
+            ],
+            preserve_files: vec![],
+            max_extract_bytes: 1024,
+        }
+    }
+
+    fn macos_fixture(extra: impl FnOnce(&mut zip::ZipWriter<fs::File>)) -> tempfile::NamedTempFile {
+        use std::io::Write;
+        let archive = tempfile::NamedTempFile::new().unwrap();
+        let mut zip = zip::ZipWriter::new(archive.reopen().unwrap());
+        let options = zip::write::FileOptions::default();
+        zip.add_directory("Example.app/", options).unwrap();
+        zip.start_file("Example.app/Contents/Info.plist", options)
+            .unwrap();
+        zip.write_all(b"plist").unwrap();
+        zip.start_file(
+            "Example.app/Contents/MacOS/Example",
+            options.unix_permissions(0o755),
+        )
+        .unwrap();
+        zip.write_all(b"binary").unwrap();
+        extra(&mut zip);
+        zip.finish().unwrap();
+        archive
+    }
+
+    #[test]
+    fn macos_archive_accepts_single_app_bundle() {
+        let archive = macos_fixture(|_| {});
+        let layout = macos_layout();
+        validate_release_archive(archive.path(), &layout).unwrap();
+        validate_macos_archive(archive.path(), &layout).unwrap();
+    }
+
+    #[test]
+    fn macos_archive_rejects_unsafe_and_undeclared_entries() {
+        let options = zip::write::FileOptions::default();
+        let layout = macos_layout();
+        for bad_path in [
+            "Example.app/Contents/../other",
+            "Example.app/Contents/./Info.plist",
+            "Example.app/Contents//Info.plist",
+            "Example.app/Contents/Info.plist",
+            "Example.app/Contents/info.plist",
+            "Other.app/Contents/Info.plist",
+            "/Example.app/Contents/Info.plist",
+            "Example.app/Contents/Extra/",
+            "Example.app/Contents/Extras",
+        ] {
+            let archive = macos_fixture(|zip| {
+                if bad_path.ends_with('/') {
+                    zip.add_directory(bad_path, options).unwrap();
+                } else {
+                    zip.start_file(bad_path, options).unwrap();
+                }
+            });
+            assert!(
+                validate_macos_archive(archive.path(), &layout).is_err(),
+                "{bad_path}"
+            );
+        }
+        let archive = macos_fixture(|zip| {
+            zip.add_symlink("Example.app/Contents/MacOS/Link", "../../outside", options)
+                .unwrap();
+        });
+        let mut layout = macos_layout();
+        layout.replace_files.push("Contents/MacOS/Link".into());
+        assert!(validate_release_archive(archive.path(), &layout).is_ok());
+        assert!(validate_macos_archive(archive.path(), &layout).is_err());
+    }
 
     #[test]
     fn expected_public_key_must_match_signing_key() {

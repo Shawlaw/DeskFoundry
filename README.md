@@ -2,7 +2,7 @@
 
 [English README](./README.en.md)
 
-DeskFoundry 是一个 **Windows-first** 的 Rust 桌面应用 monorepo。
+DeskFoundry 是一个 **Windows-first** 的 Rust 桌面应用 monorepo，同时提供原生 macOS Swift 应用的更新助手与发布端支持。
 
 它的目标是把 **LogcatX**、**clipImg** 这类真实桌面工具里反复出现的公共能力沉淀下来，统一维护成可复用资产：
 
@@ -24,6 +24,11 @@ DeskFoundry 是一个 **Windows-first** 的 Rust 桌面应用 monorepo。
 - [`desktop-notify`](./crates/desktop-notify/README.md) — portable Windows toast：AUMID 注册、品牌图标、发送与注销清理
 - [`desktop-updater`](./crates/desktop-updater/README.md) — 已签名 portable ZIP 的检查、下载、替换与启动确认回滚
 - [`desktop-update-publisher`](./crates/desktop-update-publisher/README.md) — 生成、签名和校验 GitHub Raw 更新清单的发布侧 CLI
+
+### macOS 更新
+
+- [Swift 更新助手](./macOS/README.md) — macOS 13+ 应用包原子替换、启动确认和失败回退，原生 Swift 5，无第三方依赖。
+- [更新清单发布端](./crates/desktop-update-publisher/README.md) — 对 Windows portable ZIP 与 macOS 应用 ZIP 的更新清单签名和校验。
 
 ### 模板
 

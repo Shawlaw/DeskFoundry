@@ -47,7 +47,8 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Create signed Raw update manifest
+    - name: Create signed Raw update manifest (Windows)
+      if: runner.os == 'Windows'
       shell: pwsh
       env:
         DESKTOP_UPDATE_PRIVATE_KEY: ${{ inputs.private-key }}
@@ -103,3 +104,59 @@ runs:
         git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
         git commit -m "chore(update): publish $env:DF_APP_ID $env:DF_VERSION"
         git push origin "HEAD:$env:DF_BRANCH"
+
+    - name: Create signed Raw update manifest (macOS and Linux)
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        DESKTOP_UPDATE_PRIVATE_KEY: ${{ inputs.private-key }}
+        DF_PUBLIC_KEY: ${{ inputs.public-key }}
+        DF_APP_ID: ${{ inputs.app-id }}
+        DF_VERSION: ${{ inputs.version }}
+        DF_ASSET_PATH: ${{ inputs.asset-path }}
+        DF_ASSET_URL: ${{ inputs.asset-url }}
+        DF_LAYOUT_PATH: ${{ inputs.layout-path }}
+        DF_NOTES_URL: ${{ inputs.notes-url }}
+        DF_BRANCH: ${{ inputs.branch }}
+        DF_CHANNEL: ${{ inputs.channel }}
+        DF_TARGET: ${{ inputs.target }}
+        DF_MANIFEST_PATH: ${{ inputs.manifest-path }}
+      run: |
+        if [[ ! "$DF_MANIFEST_PATH" =~ ^[A-Za-z0-9._/-]+$ || "$DF_MANIFEST_PATH" == /* || "$DF_MANIFEST_PATH" == *..* ]]; then
+          echo 'manifest-path must be a safe repository-relative path' >&2
+          exit 1
+        fi
+        desk_foundry_root="$(cd "$GITHUB_ACTION_PATH/../.." && pwd)"
+        signature_path="$DF_MANIFEST_PATH.sig"
+        published_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+        git fetch origin "$DF_BRANCH"
+        git checkout -B "$DF_BRANCH" "origin/$DF_BRANCH"
+        arguments=(
+          run --locked --manifest-path "$desk_foundry_root/Cargo.toml" -p desktop-update-publisher --
+          create
+          --app-id "$DF_APP_ID"
+          --channel "$DF_CHANNEL"
+          --version "$DF_VERSION"
+          --published-at "$published_at"
+          --target "$DF_TARGET"
+          --asset-path "$DF_ASSET_PATH"
+          --layout-path "$DF_LAYOUT_PATH"
+          --asset-url "$DF_ASSET_URL"
+          --output "$DF_MANIFEST_PATH"
+          --signature-output "$signature_path"
+          --private-key-env DESKTOP_UPDATE_PRIVATE_KEY
+          --expected-public-key "$DF_PUBLIC_KEY"
+        )
+        if [[ -n "$DF_NOTES_URL" ]]; then
+          arguments+=(--notes-url "$DF_NOTES_URL")
+        fi
+        cargo "${arguments[@]}"
+        git add -- "$DF_MANIFEST_PATH" "$signature_path"
+        if git diff --cached --quiet; then
+          echo 'Update manifest is unchanged.'
+          exit 0
+        fi
+        git config user.name 'github-actions[bot]'
+        git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+        git commit -m "chore(update): publish $DF_APP_ID $DF_VERSION"
+        git push origin "HEAD:$DF_BRANCH"
